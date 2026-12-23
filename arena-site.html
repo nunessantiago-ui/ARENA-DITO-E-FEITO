@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Arena Dito e Feito | Agendar horário</title>
+<meta name="claude:search" content="Página de agendamento de horários da Arena Dito e Feito, em São José de Ribamar. A pessoa escolhe quadra, dia e hora e envia o pedido pelo WhatsApp. Visual de quadra iluminada à noite.">
+<link href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@800&family=Figtree:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#0c2340;--card:#14325a;--tx:#f4f8ff;--mu:#a9bfdc;--areia:#ffd166;--coral:#ff6b4a;box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+*{box-sizing:border-box;margin:0}
+body{background:var(--bg);color:var(--tx);font:16px/1.5 Figtree,system-ui,sans-serif}
+main{max-width:620px;margin:auto;padding:20px}
+h1{font:800 clamp(3rem,15vw,5.5rem)/.95 "Big Shoulders Display",Impact,sans-serif}
+h2{font:800 1.7rem "Big Shoulders Display",Impact,sans-serif;margin:30px 0 10px}
+p{color:var(--mu)}a{color:var(--areia)}
+.quadra{margin-top:18px;width:100%;display:block}
+.quadra *{fill:none;stroke:var(--tx);stroke-width:2}
+.quadra .chao{fill:var(--card)}
+.bola{fill:var(--areia)!important;stroke:none!important;animation:jogo 3s ease-in-out infinite alternate}
+@keyframes jogo{0%{transform:translate(0,0)}50%{transform:translate(100px,-45px)}100%{transform:translate(200px,10px)}}
+.g{display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:8px}
+button,input{font:inherit;color:var(--tx);border:2px solid #365a89;background:var(--card);border-radius:10px;padding:11px;width:100%}
+button{cursor:pointer;transition:transform .15s,background .15s}
+button:active{transform:scale(.94)}
+button[aria-pressed=true]{background:var(--areia);border-color:var(--areia);color:#0c2340;font-weight:600}
+button:disabled{opacity:.35;cursor:default}
+:focus-visible{outline:3px solid var(--coral);outline-offset:2px}
+input{margin-bottom:8px}
+#enviar{display:block;text-align:center;background:var(--coral);color:#0c2340;font-weight:600;padding:15px;border-radius:12px;text-decoration:none;margin-top:8px}
+#resumo{margin-top:12px;min-height:1.5em;color:var(--tx)}
+footer{margin:34px 0 10px}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+[hidden]{display:none!important}select{font:inherit;color:var(--tx);border:2px solid #365a89;background:var(--card);border-radius:10px;padding:11px;width:100%;margin-bottom:8px}.linha{display:flex;gap:8px;align-items:center;justify-content:space-between;border-bottom:1px solid #365a89;padding:8px 0}.linha button{width:auto}</style>
+</head><body><main>
+<h1>Arena Dito e Feito</h1>
+<section id="cliente">
+<p>Escolha um horário livre. Ao reservar, ele fica bloqueado na hora.</p>
+<svg class="quadra" viewBox="0 0 320 150" aria-hidden="true"><rect class="chao" x="2" y="2" width="316" height="146" rx="4"/><path d="M160 2V148M2 40H50V110H2M318 40H270V110H318"/><circle cx="160" cy="75" r="28"/><circle class="bola" cx="60" cy="90" r="7"/></svg>
+<h2>Dia</h2><div class="g" id="dias"></div>
+<h2>Horário</h2><div class="g" id="horas"></div>
+<h2>Seus dados</h2>
+<input id="nome" placeholder="Seu nome" aria-label="Seu nome"><input id="tel" type="tel" placeholder="Seu telefone" aria-label="Seu telefone">
+<button id="reservar">Reservar horário</button>
+</section>
+<section id="adm" hidden>
+<div id="login"><h2>Entrar como administrador</h2>
+<input id="email" type="email" placeholder="E-mail" aria-label="E-mail"><input id="senha" type="password" placeholder="Senha" aria-label="Senha"><button id="entrar">Entrar</button></div>
+<div id="painel" hidden><h2>Liberar horários</h2>
+<select id="quadra" aria-label="Quadra"><option>Quadra 1</option><option>Quadra 2</option></select>
+<input id="data" type="date" aria-label="Data"><div class="g" id="marcar"></div><p></p><button id="liberar">Liberar horários marcados</button>
+<h2>Agenda</h2><div id="agenda"></div></div>
+</section>
+<p id="aviso" role="status"></p>
+<footer><p><a href="#adm">Área do administrador</a> | <a href="#">Agendar</a></p></footer>
+</main>
+<script>
+// Cole aqui os dados do Supabase (Project Settings > API)
+const URL_SB = "https://nrzvgejeiiicxbwpvlrd.supabase.co";
+const CHAVE = "sb_publishable_7P-7dY6qu85n8gereKliJQ_toSLQIVy";   // chave publishable/anon. NUNCA a service_role
+
+const $ = id => document.getElementById(id);
+let token = null, livres = [], escolhido = null, dia = null;
+const marcadas = new Set();
+const hoje = new Date().toLocaleDateString("en-CA",{timeZone:"America/Fortaleza"});
+const br = d => d.split("-").reverse().slice(0,2).join("/");
+const avisar = t => $("aviso").textContent = t;
+
+async function api(caminho, metodo="GET", corpo){
+  const r = await fetch(URL_SB + caminho, {method:metodo, body:corpo && JSON.stringify(corpo),
+    headers:{apikey:CHAVE, "Content-Type":"application/json", Prefer:"resolution=ignore-duplicates", ...(token && {Authorization:"Bearer "+token})}});
+  const t = await r.text();
+  if(!r.ok) throw new Error(t);
+  return t ? JSON.parse(t) : null;
+}
+const tentar = f => async () => { try{ await f(); }catch(e){ console.error(e); avisar("Não deu certo. Confira a internet e os dados e tente de novo."); } };
+
+function botao(pai, texto, ligado, acao){
+  const b = document.createElement("button");
+  b.textContent = texto; b.setAttribute("aria-pressed", ligado); b.onclick = acao; $(pai).appendChild(b);
+}
+function desenhar(){
+  $("dias").innerHTML = $("horas").innerHTML = "";
+  [...new Set(livres.map(x => x.dia))].forEach(d => botao("dias", br(d), d===dia, () => { dia=d; escolhido=null; desenhar(); }));
+  livres.filter(x => x.dia===dia).forEach(x => botao("horas", `${x.hora}:00 ${x.quadra}`, x.id===escolhido, () => { escolhido=x.id; desenhar(); }));
+  if(!livres.length) $("dias").textContent = "Nenhum horário livre no momento.";
+}
+async function carregar(){
+  const agora = +new Date().toLocaleString("en-US",{timeZone:"America/Fortaleza",hour:"numeric",hourCycle:"h23"});
+  livres = (await api(`/rest/v1/horarios?livre=eq.true&dia=gte.${hoje}&order=dia,hora,quadra`)).filter(x => x.dia>hoje || x.hora>agora);
+  if(!livres.some(x => x.dia===dia)) dia = livres[0]?.dia;
+  desenhar();
+}
+$("reservar").onclick = tentar(async () => {
+  const nome = $("nome").value.trim(), tel = $("tel").value.trim();
+  if(!escolhido || !nome || !tel) return avisar("Escolha um horário e preencha nome e telefone.");
+  $("reservar").disabled = true;
+  try{
+    const ok = await api("/rest/v1/rpc/reservar","POST",{p_id:escolhido,p_nome:nome,p_tel:tel});
+    avisar(ok ? "Reserva feita! O horário é seu." : "Esse horário acabou de ser reservado. Escolha outro.");
+    escolhido = null; await carregar();
+  } finally { $("reservar").disabled = false; }
+});
+
+for(let h=6; h<=23; h++){
+  const b = document.createElement("button");
+  b.textContent = h+":00"; b.setAttribute("aria-pressed",false);
+  b.onclick = () => { marcadas.has(h) ? marcadas.delete(h) : marcadas.add(h); b.setAttribute("aria-pressed", marcadas.has(h)); };
+  $("marcar").appendChild(b);
+}
+async function agenda(){
+  const l = await api(`/rest/v1/horarios?select=*,reservas(nome,tel)&dia=gte.${hoje}&order=dia,hora,quadra`);
+  $("agenda").innerHTML = "";
+  l.forEach(x => {
+    const r = [x.reservas].flat()[0];
+    const div = document.createElement("div"); div.className = "linha";
+    const s = document.createElement("span");
+    s.textContent = `${br(x.dia)} ${x.hora}:00, ${x.quadra}: ${r ? r.nome+" ("+r.tel+")" : "livre"}`;
+    const b = document.createElement("button");
+    b.textContent = r ? "Cancelar reserva" : "Remover";
+    b.onclick = tentar(async () => {
+      if(b.dataset.ok !== "1"){ b.dataset.ok="1"; b.textContent="Confirmar?"; return; }
+      if(r){ await api(`/rest/v1/reservas?horario_id=eq.${x.id}`,"DELETE"); await api(`/rest/v1/horarios?id=eq.${x.id}`,"PATCH",{livre:true}); }
+      else await api(`/rest/v1/horarios?id=eq.${x.id}&livre=eq.true`,"DELETE");
+      await agenda();
+    });
+    div.append(s,b); $("agenda").appendChild(div);
+  });
+}
+$("entrar").onclick = tentar(async () => {
+  token = (await api("/auth/v1/token?grant_type=password","POST",{email:$("email").value,password:$("senha").value})).access_token;
+  if(!await api("/rest/v1/rpc/eh_admin","POST",{})){ token=null; return avisar("Essa conta não é de administrador."); }
+  $("login").hidden = true; $("painel").hidden = false; avisar(""); await agenda();
+});
+$("liberar").onclick = tentar(async () => {
+  const d = $("data").value;
+  if(!d || d<hoje || !marcadas.size) return avisar("Escolha uma data a partir de hoje e marque os horários.");
+  await api("/rest/v1/horarios?on_conflict=quadra,dia,hora","POST",[...marcadas].map(h => ({quadra:$("quadra").value,dia:d,hora:h})));
+  avisar("Horários liberados."); await agenda();
+});
+const rota = tentar(async () => {
+  const adm = location.hash==="#adm";
+  $("adm").hidden = !adm; $("cliente").hidden = adm; avisar("");
+  if(!URL_SB) return avisar("Falta conectar o banco de dados (veja o início do script).");
+  if(!adm) await carregar();
+});
+onhashchange = rota; rota();
+</script></body></html>
